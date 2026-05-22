@@ -1,0 +1,20 @@
+# python files
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# environment
+.venv/
+venv/
+env/
+
+# deep learning / training files
+dataset/
+*.pth
+training_curves.png
+
+# os
+.DS_Store
+Thumbs.db
+desktop.ini
