@@ -7,18 +7,18 @@ import plotly.graph_objects as go
 import numpy as np
 import os
 
-# page config
 st.set_page_config(
-    page_title="Brain Scan Analyzer",
+    page_title="Brain Tumor Detector",
     page_icon="🧠",
     layout="wide",
     initial_sidebar_state="expanded"
 )
 
-# dark-mode glassmorphic styling
+# custom css to make it look clean and dark
 st.markdown("""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
 * { font-family: 'Inter', sans-serif; }
 
 .stApp {
@@ -30,7 +30,7 @@ header[data-testid="stHeader"] {
     background: transparent;
 }
 
-.hero-title {
+.title-text {
     text-align: center;
     font-size: 2.8rem;
     font-weight: 800;
@@ -42,14 +42,14 @@ header[data-testid="stHeader"] {
     margin-bottom: 0.2rem;
 }
 
-.hero-sub {
+.sub-text {
     text-align: center;
     color: rgba(255, 255, 255, 0.45);
     font-size: 1.05rem;
     margin-bottom: 2rem;
 }
 
-.glass-card {
+.glass-box {
     background: rgba(255, 255, 255, 0.04);
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 18px;
@@ -57,7 +57,7 @@ header[data-testid="stHeader"] {
     margin-bottom: 1.2rem;
 }
 
-.badge {
+.badge-tag {
     display: inline-block;
     padding: 0.4rem 1.2rem;
     border-radius: 50px;
@@ -67,7 +67,7 @@ header[data-testid="stHeader"] {
     letter-spacing: 0.5px;
 }
 
-.metric-box {
+.stat-card {
     background: rgba(255, 255, 255, 0.05);
     border: 1px solid rgba(255, 255, 255, 0.07);
     border-radius: 14px;
@@ -75,8 +75,8 @@ header[data-testid="stHeader"] {
     text-align: center;
     margin-bottom: 0.6rem;
 }
-.metric-label { color: rgba(255, 255, 255, 0.45); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 1px; }
-.metric-value { color: white; font-size: 1.6rem; font-weight: 700; margin-top: 0.2rem; }
+.stat-lbl { color: rgba(255, 255, 255, 0.45); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 1px; }
+.stat-val { color: white; font-size: 1.6rem; font-weight: 700; margin-top: 0.2rem; }
 
 [data-testid="stSidebar"] {
     background: rgba(255, 255, 255, 0.02) !important;
@@ -101,8 +101,7 @@ header[data-testid="stHeader"] {
 label, .stMarkdown p { color: rgba(255,255,255,0.85) !important; }
 hr { border-color: rgba(255,255,255,0.08) !important; }
 
-/* Custom styled warning alert */
-.info-alert {
+.warning-callout {
     background: rgba(99, 102, 241, 0.1);
     border-left: 4px solid #6366f1;
     padding: 1rem;
@@ -112,65 +111,64 @@ hr { border-color: rgba(255,255,255,0.08) !important; }
 </style>
 """, unsafe_allow_html=True)
 
-# target classes for brain tumor classification
+# target classes for classification
 CLASSES = ["Glioma", "Meningioma", "No Tumor", "Pituitary"]
-CLASS_DETAILS = {
-    "Glioma": {"emoji": "⚠️", "color": "#ef4444", "label": "Glioma"},
+
+CLASS_STYLES = {
+    "Glioma":     {"emoji": "⚠️", "color": "#ef4444", "label": "Glioma"},
     "Meningioma": {"emoji": "🩺", "color": "#f59e0b", "label": "Meningioma"},
-    "No Tumor": {"emoji": "✅", "color": "#10b981", "label": "No Tumor"},
-    "Pituitary": {"emoji": "🔍", "color": "#3b82f6", "label": "Pituitary Tumor"}
+    "No Tumor":   {"emoji": "✅", "color": "#10b981", "label": "No Tumor"},
+    "Pituitary":  {"emoji": "🔍", "color": "#3b82f6", "label": "Pituitary Tumor"}
 }
 
-# standard resnet transforms
-TRANSFORMS = transforms.Compose([
+# standard resnet input normalizations
+SCALER = transforms.Compose([
     transforms.Resize((224, 224)),
     transforms.ToTensor(),
     transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
 ])
 
 @st.cache_resource(show_spinner=False)
-def load_pytorch_model():
-    """
-    Loads our ResNet18 model.
-    Checks for locally trained 'tumor_model.pth' first.
-    Falls back to a pre-trained ResNet18 if not found so the app runs out-of-the-box.
-    """
+def load_resnet_model():
+    # loading resnet18 architecture
     model = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
-    num_ftrs = model.fc.in_features
+    num_features = model.fc.in_features
     model.fc = nn.Sequential(
-        nn.Linear(num_ftrs, 256),
+        nn.Linear(num_features, 256),
         nn.ReLU(),
         nn.Dropout(0.4),
         nn.Linear(256, len(CLASSES))
     )
     
-    weights_path = "tumor_model.pth"
-    is_trained = os.path.exists(weights_path)
+    weights_file = "tumor_model.pth"
+    custom_trained = os.path.exists(weights_file)
     
-    if is_trained:
+    # load trained weights if they exist, otherwise runs with baseline pre-trained layers
+    if custom_trained:
         try:
-            model.load_state_dict(torch.load(weights_path, map_location=torch.device('cpu')))
+            model.load_state_dict(torch.load(weights_file, map_location=torch.device('cpu')))
         except Exception as e:
-            st.sidebar.error(f"Error loading local weights: {e}")
-            is_trained = False
+            st.sidebar.error(f"Failed to load local weights: {e}")
+            custom_trained = False
             
     model.eval()
-    return model, is_trained
+    return model, custom_trained
 
-# initialize model
-with st.spinner("Initializing PyTorch models..."):
-    model, is_trained = load_pytorch_model()
+# loading PyTorch model
+with st.spinner("Loading models..."):
+    model, is_trained = load_resnet_model()
 
-def make_gauge_chart(score, label):
-    cfg = CLASS_DETAILS.get(label, CLASS_DETAILS["No Tumor"])
+
+def draw_gauge(score, label):
+    style = CLASS_STYLES.get(label, CLASS_STYLES["No Tumor"])
     fig = go.Figure(go.Indicator(
         mode="gauge+number",
         value=score,
-        title=dict(text=f"{cfg['emoji']}  {cfg['label']}", font=dict(size=18, color="white")),
+        title=dict(text=f"{style['emoji']}  {style['label']}", font=dict(size=18, color="white")),
         number=dict(suffix="%", font=dict(color="white", size=26)),
         gauge=dict(
             axis=dict(range=[0, 100], tickfont=dict(color="rgba(255,255,255,0.4)")),
-            bar=dict(color=cfg["color"]),
+            bar=dict(color=style['color']),
             bgcolor="rgba(255,255,255,0.04)",
             borderwidth=0,
             steps=[
@@ -188,16 +186,17 @@ def make_gauge_chart(score, label):
     )
     return fig
 
-def make_probs_chart(probs):
+
+def draw_bar(probs):
     sorted_idx = np.argsort(probs)
-    ys = [CLASS_DETAILS[CLASSES[i]]["label"] for i in sorted_idx]
+    ys = [CLASS_STYLES[CLASSES[i]]["label"] for i in sorted_idx]
     xs = [probs[i] for i in sorted_idx]
-    clrs = [CLASS_DETAILS[CLASSES[i]]["color"] for i in sorted_idx]
+    colors = [CLASS_STYLES[CLASSES[i]]["color"] for i in sorted_idx]
 
     fig = go.Figure(go.Bar(
         x=xs, y=ys,
         orientation="h",
-        marker=dict(color=clrs),
+        marker=dict(color=colors),
         text=[f"{v:.1f}%" for v in xs],
         textposition="outside",
         textfont=dict(color="white", size=12),
@@ -214,119 +213,118 @@ def make_probs_chart(probs):
     )
     return fig
 
-def predict_scan(img):
-    """
-    Transforms the MRI scan and runs a PyTorch forward pass.
-    """
-    tensor = TRANSFORMS(img).unsqueeze(0)
+
+def run_prediction(img):
+    # pre-process and run PyTorch forward pass
+    tensor = SCALER(img).unsqueeze(0)
     with torch.no_grad():
         outputs = model(tensor)
-        probs = torch.nn.functional.softmax(outputs, dim=1)[0]
+        probabilities = torch.nn.functional.softmax(outputs, dim=1)[0]
     
-    # converted to percentage floats
-    prob_list = [float(p * 100) for p in probs]
-    pred_idx = np.argmax(prob_list)
-    return CLASSES[pred_idx], prob_list
+    prob_percentages = [float(p * 100) for p in probabilities]
+    predicted_class_idx = np.argmax(prob_percentages)
+    return CLASSES[predicted_class_idx], prob_percentages
 
-# session state tracking
-if "scan_history" not in st.session_state:
-    st.session_state.scan_history = []
+
+# keep track of history across interactions
+if "history" not in st.session_state:
+    st.session_state.history = []
 
 # ── Sidebar ──────────────────────────────────────────────────────────────────
 with st.sidebar:
     st.markdown("""
     <div style='text-align:center; padding:1rem 0 0.5rem;'>
         <div style='font-size:2.5rem;'>🧠</div>
-        <div style='color:white; font-weight:700; font-size:1.1rem;'>Brain Scan Analyzer</div>
+        <div style='color:white; font-weight:700; font-size:1.1rem;'>Scan Analyzer</div>
         <div style='color:rgba(255,255,255,0.4); font-size:0.75rem;'>ResNet18 · PyTorch</div>
     </div>
     """, unsafe_allow_html=True)
     st.divider()
 
-    # status indicators
     if is_trained:
         st.success("Trained weights active ✓")
     else:
         st.markdown("""
-        <div class="info-alert">
-            <span style="font-weight:600; color:#a5b4fc; font-size:0.85rem;">Fallback Mode Active</span><br>
+        <div class="warning-callout">
+            <span style="font-weight:600; color:#a5b4fc; font-size:0.85rem;">Running Base Weights</span><br>
             <span style="font-size:0.75rem; color:rgba(255,255,255,0.7);">
-                Running on standard pre-trained base model. Train using <code>train.py</code> and drop <code>tumor_model.pth</code> here to replace.
+                Running standard ImageNet initialization. Train your own weights using <code>train.py</code> and add <code>tumor_model.pth</code> to override.
             </span>
         </div>
         """, unsafe_allow_html=True)
 
     st.divider()
     
-    # history stats
-    history = st.session_state.scan_history
-    total_scans = len(history)
-    if total_scans > 0:
-        tumor_count = sum(1 for e in history if e != "No Tumor")
+    # quick statistics
+    history = st.session_state.history
+    total_runs = len(history)
+    if total_runs > 0:
+        abnormal_count = sum(1 for label in history if label != "No Tumor")
         st.markdown(f"""
-        <div class='metric-box'>
-            <div class='metric-label'>Scans Analyzed</div>
-            <div class='metric-value'>{total_scans}</div>
+        <div class='stat-card'>
+            <div class='stat-lbl'>Scans Analyzed</div>
+            <div class='stat-val'>{total_runs}</div>
         </div>
-        <div class='metric-box'>
-            <div class='metric-label'>Abnormal Scans</div>
-            <div class='metric-value'>{tumor_count}</div>
+        <div class='stat-card'>
+            <div class='stat-lbl'>Abnormal Findings</div>
+            <div class='stat-val'>{abnormal_count}</div>
         </div>
         """, unsafe_allow_html=True)
         st.divider()
-        if st.button("Reset Session History"):
-            st.session_state.scan_history = []
+        if st.button("Clear Session Data"):
+            st.session_state.history = []
             st.rerun()
     else:
-        st.caption("No scans run in this session.")
+        st.caption("No scans run yet.")
 
     st.divider()
     st.markdown("""
     <div style='text-align:center; color:rgba(255,255,255,0.3); font-size:0.75rem;'>
-        built for educational use · PyTorch 2.x
+        educational sandbox · PyTorch 2.x
     </div>
     """, unsafe_allow_html=True)
 
 # ── Main UI ──────────────────────────────────────────────────────────────────
-st.markdown("<div class='hero-title'>🧠 Brain Scan Analyzer</div>", unsafe_allow_html=True)
-st.markdown("<div class='hero-sub'>Deep Learning platform for classified MRI Brain Tumor Detection</div>", unsafe_allow_html=True)
+st.markdown("<div class='title-text'>🧠 Brain Tumor Classifier</div>", unsafe_allow_html=True)
+st.markdown("<div class='sub-text'>Upload a brain MRI scan image (T1/T2) to run a PyTorch classification check</div>", unsafe_allow_html=True)
 
-tab_analyze, tab_details, tab_history = st.tabs(["🔍 Analyze Scan", "📖 Tumor Information", "📈 Scan History"])
+tab_detect, tab_info, tab_log = st.tabs(["🔍 Run Diagnostics", "📖 About Tumors", "📈 Session Log"])
 
-# 1. ANALYZE SCAN TAB
-with tab_analyze:
+# diagnostics tab
+with tab_detect:
     left, right = st.columns([1, 1.2], gap="large")
 
     with left:
-        st.markdown("<div class='glass-card'>", unsafe_allow_html=True)
-        st.markdown("#### 📁 Upload MRI Scan")
-        uploaded = st.file_uploader(
-            "Choose a clear T1/T2 MRI brain scan image",
-            type=["png", "jpg", "jpeg"]
+        st.markdown("<div class='glass-box'>", unsafe_allow_html=True)
+        st.markdown("#### 📁 Upload MRI Scan Image")
+        uploaded_file = st.file_uploader(
+            "Select scan",
+            type=["png", "jpg", "jpeg"],
+            label_visibility="collapsed"
         )
-        if uploaded:
-            img = Image.open(uploaded).convert("RGB")
-            st.image(img, caption="Target MRI Scan", use_container_width=True)
+        if uploaded_file:
+            img = Image.open(uploaded_file).convert("RGB")
+            st.image(img, caption="Loaded MRI Scan", use_container_width=True)
         st.markdown("</div>", unsafe_allow_html=True)
 
-        if uploaded and st.button("Run Diagnostics", key="btn_run"):
-            with st.spinner("Analyzing scan layers..."):
-                label, probs = predict_scan(img)
+        if uploaded_file and st.button("Run Model Diagnostics", key="btn_run"):
+            with st.spinner("Processing..."):
+                predicted_label, probabilities = run_prediction(img)
             
-            st.session_state["diag_result"] = (label, probs)
-            st.session_state.scan_history.append(label)
+            st.session_state["inference_result"] = (predicted_label, probabilities)
+            st.session_state.history.append(predicted_label)
 
     with right:
-        if "diag_result" in st.session_state:
-            label, probs = st.session_state["diag_result"]
-            cfg = CLASS_DETAILS.get(label, CLASS_DETAILS["No Tumor"])
-            top_prob = probs[CLASSES.index(label)]
+        if "inference_result" in st.session_state:
+            predicted_label, probabilities = st.session_state["inference_result"]
+            style = CLASS_STYLES.get(predicted_label, CLASS_STYLES["No Tumor"])
+            top_prob = probabilities[CLASSES.index(predicted_label)]
 
             st.markdown(f"""
-            <div class='glass-card' style='text-align:center; border-color:{cfg["color"]}33;'>
-                <div style='font-size:3.5rem;'>{cfg["emoji"]}</div>
-                <div class='badge' style='background:{cfg["color"]}18; color:{cfg["color"]}; border:1px solid {cfg["color"]}44;'>
-                    {cfg["label"]}
+            <div class='glass-box' style='text-align:center; border-color:{style["color"]}33;'>
+                <div style='font-size:3.5rem;'>{style["emoji"]}</div>
+                <div class='badge-tag' style='background:{style["color"]}18; color:{style["color"]}; border:1px solid {style["color"]}44;'>
+                    {style["label"]}
                 </div>
                 <div style='color:rgba(255,255,255,0.4); font-size:0.82rem; margin-top:0.5rem;'>
                     Diagnostic Match Confidence · {top_prob:.1f}%
@@ -334,33 +332,33 @@ with tab_analyze:
             </div>
             """, unsafe_allow_html=True)
 
-            st.plotly_chart(make_gauge_chart(top_prob, label), use_container_width=True)
-            st.markdown("**Diagnosis Probabilities**")
-            st.plotly_chart(make_probs_chart(probs), use_container_width=True)
+            st.plotly_chart(draw_gauge(top_prob, predicted_label), use_container_width=True)
+            st.markdown("**Diagnostic Probability Distribution**")
+            st.plotly_chart(draw_bar(probabilities), use_container_width=True)
         else:
             st.markdown("""
-            <div class='glass-card' style='text-align:center; padding:3.5rem 1rem;'>
+            <div class='glass-box' style='text-align:center; padding:3.5rem 1rem;'>
                 <div style='font-size:3.2rem;'>🔬</div>
                 <div style='color:rgba(255,255,255,0.4); margin-top:0.6rem; font-size:0.9rem;'>
-                    Upload a brain MRI scan image on the left and click <strong>Run Diagnostics</strong> to classify.
+                    Upload a scan and click <strong>Run Model Diagnostics</strong>
                 </div>
             </div>
             """, unsafe_allow_html=True)
 
-# 2. DETAILS TAB
-with tab_details:
+# information tab
+with tab_info:
     st.markdown("### 📖 About the Classified Abnormalities")
     
-    col_a, col_b = st.columns(2)
-    with col_a:
+    col1, col2 = st.columns(2)
+    with col1:
         st.markdown("""
-        <div class="glass-card">
+        <div class="glass-box">
             <h5 style="color:#ef4444; margin-bottom:0.5rem;">⚠️ Glioma</h5>
             <p style="font-size:0.85rem; color:rgba(255,255,255,0.7); line-height:1.4;">
                 A tumor that starts in the glial cells of the brain or spine. They are the most common type of primary brain tumor and are classified by their growth rate and cell type.
             </p>
         </div>
-        <div class="glass-card">
+        <div class="glass-box">
             <h5 style="color:#3b82f6; margin-bottom:0.5rem;">🔍 Pituitary Tumor</h5>
             <p style="font-size:0.85rem; color:rgba(255,255,255,0.7); line-height:1.4;">
                 Abnormal growths that develop in your pituitary gland. Most pituitary tumors are noncancerous (benign) adenomas that remain in your pituitary gland or surrounding tissues.
@@ -368,15 +366,15 @@ with tab_details:
         </div>
         """, unsafe_allow_html=True)
 
-    with col_b:
+    with col2:
         st.markdown("""
-        <div class="glass-card">
+        <div class="glass-box">
             <h5 style="color:#f59e0b; margin-bottom:0.5rem;">🩺 Meningioma</h5>
             <p style="font-size:0.85rem; color:rgba(255,255,255,0.7); line-height:1.4;">
                 A tumor that arises from the meninges — the membranes that surround your brain and spinal cord. Most meningiomas grow very slowly and are often benign.
             </p>
         </div>
-        <div class="glass-card">
+        <div class="glass-box">
             <h5 style="color:#10b981; margin-bottom:0.5rem;">✅ No Tumor</h5>
             <p style="font-size:0.85rem; color:rgba(255,255,255,0.7); line-height:1.4;">
                 The diagnostic scan shows clean tissue architecture without detectable patterns indicative of gliomas, meningiomas, or pituitary macro/micro-adenomas.
@@ -384,28 +382,28 @@ with tab_details:
         </div>
         """, unsafe_allow_html=True)
 
-# 3. HISTORY TAB
-with tab_history:
+# log history tab
+with tab_log:
     if not history:
         st.markdown("""
-        <div class='glass-card' style='text-align:center; padding:2.5rem;'>
+        <div class='glass-box' style='text-align:center; padding:2.5rem;'>
             <div style='font-size:2.5rem;'>📊</div>
             <div style='color:rgba(255,255,255,0.4); margin-top:0.6rem; font-size:0.9rem;'>
-                No scan history in the current session.
+                No scan history recorded in the current session.
             </div>
         </div>
         """, unsafe_allow_html=True)
     else:
         counts = {e: history.count(e) for e in set(history)}
-        labels = [CLASS_DETAILS.get(k, {}).get("label", k) for k in counts]
-        emojis = [CLASS_DETAILS.get(k, {}).get("emoji", "") for k in counts]
-        colors = [CLASS_DETAILS.get(k, {}).get("color", "#7c3aed") for k in counts]
+        labels = [CLASS_STYLES.get(k, {}).get("label", k) for k in counts]
+        emojis = [CLASS_STYLES.get(k, {}).get("emoji", "") for k in counts]
+        colors = [CLASS_STYLES.get(k, {}).get("color", "#7c3aed") for k in counts]
         values = list(counts.values())
 
         c1, c2 = st.columns(2, gap="large")
 
         with c1:
-            st.markdown("**Session Diagnostics Breakdown**")
+            st.markdown("**Session Breakdown**")
             fig_pie = go.Figure(go.Pie(
                 labels=[f"{e} {l}" for e, l in zip(emojis, labels)],
                 values=values,
@@ -423,17 +421,17 @@ with tab_history:
             st.plotly_chart(fig_pie, use_container_width=True)
 
         with c2:
-            st.markdown("**Latest Diagnostic Records**")
+            st.markdown("**History Log**")
             for i, e in enumerate(reversed(history[-10:]), 1):
-                cfg = CLASS_DETAILS.get(e, CLASS_DETAILS["No Tumor"])
+                style = CLASS_STYLES.get(e, CLASS_STYLES["No Tumor"])
                 st.markdown(f"""
                 <div style='display:flex; align-items:center; gap:0.7rem;
                      background:rgba(255,255,255,0.03);
-                     border-left:3px solid {cfg["color"]};
+                     border-left:3px solid {style["color"]};
                      border-radius:8px; padding:0.45rem 0.8rem;
                      margin-bottom:0.35rem;'>
-                    <span style='font-size:1.2rem;'>{cfg["emoji"]}</span>
-                    <span style='color:white; font-weight:500;'>{cfg["label"]}</span>
+                    <span style='font-size:1.2rem;'>{style["emoji"]}</span>
+                    <span style='color:white; font-weight:500;'>{style["label"]}</span>
                     <span style='margin-left:auto; color:rgba(255,255,255,0.3); font-size:0.78rem;'>#{len(history)-i+1}</span>
                 </div>
                 """, unsafe_allow_html=True)
@@ -442,6 +440,6 @@ with tab_history:
 st.markdown("""
 <hr style='border-color:rgba(255,255,255,0.05); margin-top:2.5rem;'>
 <div style='text-align:center; color:rgba(255,255,255,0.18); font-size:0.75rem; padding-bottom:1rem;'>
-    🧠 Brain Scan Analyzer &nbsp;·&nbsp; PyTorch &amp; Streamlit diagnostic dashboard
+    built with streamlit · PyTorch 2.x · Plotly
 </div>
 """, unsafe_allow_html=True)

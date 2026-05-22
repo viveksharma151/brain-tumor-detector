@@ -6,159 +6,157 @@ from torch.utils.data import DataLoader
 from torchvision import datasets, transforms, models
 import matplotlib.pyplot as plt
 
-# standard training parameters
+# parameters - standard stuff
 BATCH_SIZE = 32
 EPOCHS = 10
-LEARNING_RATE = 0.001
-DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+LR = 0.001 # learning rate
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-def get_data_loaders(data_dir):
-    # standard data augmentation for training
-    train_transform = transforms.Compose([
+def get_loaders(data_path):
+    # data augmentation to prevent overfitting since medical datasets are usually small
+    train_transforms = transforms.Compose([
         transforms.Resize((224, 224)),
         transforms.RandomHorizontalFlip(),
-        transforms.RandomRotation(15),
+        transforms.RandomRotation(15), # minor rotations to simulate different scan angles
         transforms.ToTensor(),
         transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
     ])
 
-    val_transform = transforms.Compose([
+    val_transforms = transforms.Compose([
         transforms.Resize((224, 224)),
         transforms.ToTensor(),
         transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
     ])
 
-    # assumes a folder structure like: data_dir/train and data_dir/val
-    train_dataset = datasets.ImageFolder(os.path.join(data_dir, 'train'), transform=train_transform)
-    val_dataset = datasets.ImageFolder(os.path.join(data_dir, 'val'), transform=val_transform)
+    # dataset folders should be dataset/train and dataset/val
+    train_set = datasets.ImageFolder(os.path.join(data_path, 'train'), transform=train_transforms)
+    val_set = datasets.ImageFolder(os.path.join(data_path, 'val'), transform=val_transforms)
 
-    train_loader = DataLoader(train_dataset, batch_size=BATCH_SIZE, shuffle=True, num_workers=2)
-    val_loader = DataLoader(val_dataset, batch_size=BATCH_SIZE, shuffle=False, num_workers=2)
+    train_loader = DataLoader(train_set, batch_size=BATCH_SIZE, shuffle=True, num_workers=2)
+    val_loader = DataLoader(val_set, batch_size=BATCH_SIZE, shuffle=False, num_workers=2)
 
-    return train_loader, val_loader, train_dataset.classes
+    return train_loader, val_loader, train_set.classes
 
-def build_model(num_classes):
-    # using resnet18 since it's lightweight and training is fast on standard CPUs/GPUs
+def make_model(num_classes):
+    # resnet18 is perfect here - lightweight enough to train without a massive GPU rig
     model = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
     
-    # freeze early layers to speed up training
-    for param in model.parameters():
-        param.requires_grad = False
+    # freezing early layers to keep the pre-trained ImageNet features
+    for p in model.parameters():
+        p.requires_grad = False
         
-    # replace the final fully connected layer for our target classes
-    num_ftrs = model.fc.in_features
+    # custom classifier head for our 4 categories
+    in_features = model.fc.in_features
     model.fc = nn.Sequential(
-        nn.Linear(num_ftrs, 256),
+        nn.Linear(in_features, 256),
         nn.ReLU(),
-        nn.Dropout(0.4),
+        nn.Dropout(0.4), # standard dropout to keep it from memorizing the training set
         nn.Linear(256, num_classes)
     )
     return model
 
-def train_epoch(model, loader, criterion, optimizer):
+def train_one_epoch(model, loader, loss_fn, optimizer):
     model.train()
-    running_loss = 0.0
+    total_loss = 0.0
     correct = 0
     total = 0
 
-    for images, labels in loader:
-        images, labels = images.to(DEVICE), labels.to(DEVICE)
+    for x, y in loader:
+        x, y = x.to(device), y.to(device)
         
         optimizer.zero_grad()
-        outputs = model(images)
-        loss = criterion(outputs, labels)
+        out = model(x)
+        loss = loss_fn(out, y)
         loss.backward()
         optimizer.step()
 
-        running_loss += loss.item() * images.size(0)
-        _, predicted = outputs.max(1)
-        total += labels.size(0)
-        correct += predicted.eq(labels).sum().item()
+        total_loss += loss.item() * x.size(0)
+        _, preds = out.max(1)
+        total += y.size(0)
+        correct += preds.eq(y).sum().item()
 
-    epoch_loss = running_loss / len(loader.dataset)
-    epoch_acc = correct / total
-    return epoch_loss, epoch_acc
+    return total_loss / len(loader.dataset), correct / total
 
-def evaluate(model, loader, criterion):
+def validate(model, loader, loss_fn):
     model.eval()
-    running_loss = 0.0
+    total_loss = 0.0
     correct = 0
     total = 0
 
     with torch.no_grad():
-        for images, labels in loader:
-            images, labels = images.to(DEVICE), labels.to(DEVICE)
-            outputs = model(images)
-            loss = criterion(outputs, labels)
+        for x, y in loader:
+            x, y = x.to(device), y.to(device)
+            out = model(x)
+            loss = loss_fn(out, y)
 
-            running_loss += loss.item() * images.size(0)
-            _, predicted = outputs.max(1)
-            total += labels.size(0)
-            correct += predicted.eq(labels).sum().item()
+            total_loss += loss.item() * x.size(0)
+            _, preds = out.max(1)
+            total += y.size(0)
+            correct += preds.eq(y).sum().item()
 
-    val_loss = running_loss / len(loader.dataset)
-    val_acc = correct / total
-    return val_loss, val_acc
+    return total_loss / len(loader.dataset), correct / total
 
 def main():
-    # just update this path to point to your brain tumor dataset
-    data_dir = "./dataset" 
+    data_dir = "./dataset"
     
     if not os.path.exists(data_dir):
-        print(f"Dataset directory not found at {data_dir}. Place your training/testing images there.")
-        print("Expected structure:")
-        print("  dataset/train/glioma/")
-        print("  dataset/train/meningioma/")
-        print("  ...")
+        print(f"Error: can't find dataset folder at {data_dir}.")
+        print("Please structure your data as follows:")
+        print("  dataset/train/<class_folders>")
+        print("  dataset/val/<class_folders>")
         return
 
-    print(f"Loading dataset from {data_dir}...")
-    train_loader, val_loader, classes = get_data_loaders(data_dir)
-    print(f"Classes detected: {classes}")
+    if torch.cuda.is_available():
+        print(f"CUDA is available! Training on GPU: {torch.cuda.get_device_name(0)} 🚀")
+    else:
+        print("No GPU detected. Training on CPU... (this might take a while)")
 
-    model = build_model(len(classes)).to(DEVICE)
-    criterion = nn.CrossEntropyLoss()
-    # only optimize the parameters of the modified fully connected layer
-    optimizer = optim.Adam(model.fc.parameters(), lr=LEARNING_RATE)
+    print("Loading data...")
+    train_loader, val_loader, class_names = get_loaders(data_dir)
+    print(f"Detected classes: {class_names}")
 
-    best_acc = 0.0
-    train_losses, val_losses = [], []
-    train_accs, val_accs = [], []
+    model = make_model(len(class_names)).to(device)
+    loss_fn = nn.CrossEntropyLoss()
+    optimizer = optim.Adam(model.fc.parameters(), lr=LR)
 
-    print("Starting training...")
+    best_val_acc = 0.0
+    train_loss_hist, val_loss_hist = [], []
+    train_acc_hist, val_acc_hist = [], []
+
+    print("Starting the training loop...")
     for epoch in range(EPOCHS):
-        train_loss, train_acc = train_epoch(model, train_loader, criterion, optimizer)
-        val_loss, val_acc = evaluate(model, val_loader, criterion)
+        t_loss, t_acc = train_one_epoch(model, train_loader, loss_fn, optimizer)
+        v_loss, v_acc = validate(model, val_loader, loss_fn)
 
-        train_losses.append(train_loss)
-        val_losses.append(val_loss)
-        train_accs.append(train_acc)
-        val_accs.append(val_acc)
+        train_loss_hist.append(t_loss)
+        val_loss_hist.append(v_loss)
+        train_acc_hist.append(t_acc)
+        val_acc_hist.append(v_acc)
 
-        print(f"Epoch [{epoch+1}/{EPOCHS}] -> "
-              f"Train Loss: {train_loss:.4f}, Train Acc: {train_acc*100:.2f}% | "
-              f"Val Loss: {val_loss:.4f}, Val Acc: {val_acc*100:.2f}%")
+        print(f"Epoch {epoch+1}/{EPOCHS} | Train Loss: {t_loss:.4f} Acc: {t_acc*100:.2f}% | Val Loss: {v_loss:.4f} Acc: {v_acc*100:.2f}%")
 
-        if val_acc > best_acc:
-            best_acc = val_acc
+        # save best model weights
+        if v_acc > best_val_acc:
+            best_val_acc = v_acc
             torch.save(model.state_dict(), "tumor_model.pth")
-            print("=> Saved new best model weights!")
+            print("=> Saved best model weights so far!")
 
-    # plot training curves
+    # plot and save training metrics
     plt.figure(figsize=(12, 4))
     plt.subplot(1, 2, 1)
-    plt.plot(train_losses, label='Train Loss')
-    plt.plot(val_losses, label='Val Loss')
+    plt.plot(train_loss_hist, label='Train Loss')
+    plt.plot(val_loss_hist, label='Val Loss')
     plt.legend()
     plt.title('Loss Curves')
 
     plt.subplot(1, 2, 2)
-    plt.plot(train_accs, label='Train Acc')
-    plt.plot(val_accs, label='Val Acc')
+    plt.plot(train_acc_hist, label='Train Accuracy')
+    plt.plot(val_acc_hist, label='Val Accuracy')
     plt.legend()
     plt.title('Accuracy Curves')
     plt.savefig('training_curves.png')
-    print("Training finished! Curves saved to training_curves.png")
+    
+    print("Done! Training graphs saved to training_curves.png")
 
 if __name__ == "__main__":
     main()
